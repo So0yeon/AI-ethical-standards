@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 윤리 지킴이 퀘스트</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, setPersistence, browserSessionPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Firestore 로깅 활성화 (디버깅용)
+        setLogLevel('Debug');
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId;
+
+        // 참고: window.gameState 정의는 아래 type="text/javascript" 블록으로 이동되었습니다.
+        // 이 모듈 스크립트는 전역 window.gameState 객체를 사용합니다.
+
+        // 파이어베이스 초기화 및 인증
+        async function initializeFirebase() {
+            if (!firebaseConfig) {
+                console.error("Firebase config is missing.");
+                return;
+            }
+            // window.gameState가 정의되어 있는지 확인 (아래 스크립트에서 정의됨)
+            if (typeof window.gameState === 'undefined') {
+                console.error("window.gameState is not defined yet.");
+                return;
+            }
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // 세션 동안 인증 유지
+                await setPersistence(auth, browserSessionPersistence);
+                
+                // Custom Token 인증 또는 익명 인증
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        window.gameState.isAuthReady = true;
+                        console.log("Firebase initialized. User ID:", userId);
+                        await loadHighScore();
+                    } else {
+                        // 익명 인증이 실패했거나 로그아웃 상태
+                        userId = crypto.randomUUID(); // Fallback to a unique ID
+                        window.gameState.isAuthReady = true;
+                        console.log("Signed in anonymously or using fallback UUID:", userId);
+                        // 익명 사용자는 High Score를 저장하지 않음 (선택 사항)
+                    }
+                });
+
+            } catch (error) {
+                console.error("Firebase initialization failed:", error);
+            }
+        }
+
+        // High Score 불러오기
+        async function loadHighScore() {
+            if (!userId) return;
+            const docRef = doc(db, `/artifacts/${appId}/users/${userId}/ethics_game_scores/last_score`);
+            try {
+                const docSnap = await getDoc(docRef);
+                if (docSnap.exists()) {
+                    window.gameState.highScore = docSnap.data().highScore || 0;
+                    document.getElementById('high-score').textContent = window.gameState.highScore;
+                    console.log("High score loaded:", window.gameState.highScore);
+                } else {
+                    document.getElementById('high-score').textContent = 0;
+                }
+            } catch (e) {
+                console.error("Error loading high score:", e);
+                document.getElementById('high-score').textContent = 0;
+            }
+        }
+
+        // High Score 저장하기
+        async function saveScore(newScore) {
+            if (!userId || newScore <= window.gameState.highScore) return;
+
+            const docRef = doc(db, `/artifacts/${appId}/users/${userId}/ethics_game_scores/last_score`);
+            
+            // 데이터 업데이트
+            const dataToSave = {
+                highScore: newScore,
+                lastCheckDate: new Date().toISOString()
+            };
+
+            try {
+                await setDoc(docRef, dataToSave, { merge: true });
+                window.gameState.highScore = newScore;
+                document.getElementById('high-score').textContent = newScore;
+                console.log("Score saved successfully:", newScore);
+            } catch (e) {
+                console.error("Error saving score:", e);
+                // 사용자에게 저장 실패 메시지 표시 (선택 사항)
+            }
+        }
+
+        // 전역 함수로 등록하여 HTML에서 호출 가능하도록
+        window.initializeFirebase = initializeFirebase;
+        window.saveScore = saveScore;
+        window.loadHighScore = loadHighScore;
+    </script>
+
+    <style>
+        /* 기본 폰트 및 배경 설정 */
+        body {
+            font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+            background-color: #ffe4e6; /* 아주 연한 핑크 배경 (귀여운 느낌) */
+        }
+        /* 카드 그림자 및 애니메이션 */
+        .game-card {
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            animation: fadeIn 0.5s ease-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        /* 버튼 스타일 */
+        .choice-button {
+            transition: all 0.15s ease-in-out;
+            box-shadow: 0 4px 0 0 rgba(0, 0, 0, 0.2);
+            position: relative;
+        }
+        .choice-button:active {
+            transform: translateY(4px);
+            box-shadow: 0 0px 0 0 rgba(0, 0, 0, 0.2);
+        }
+        .choice-button:hover {
+            opacity: 0.9;
+        }
+        /* 보석 아이콘 */
+        .gem-icon {
+            text-shadow: 1px 1px 2px #ffc107, -1px -1px 2px #ffc107;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen" onload="initializeFirebase()">
+
+    <div id="app" class="max-w-xl mx-auto bg-white p-6 md:p-10 rounded-3xl shadow-2xl border-4 border-pink-300">
+        
+        <!-- 헤더 및 점수 표시 -->
+        <header class="text-center mb-8">
+            <h1 class="text-4xl md:text-5xl font-extrabold text-pink-600 leading-tight">
+                AI 윤리 지킴이 퀘스트
+            </h1>
+            <p class="text-lg mt-2 text-gray-500">
+                AI와 멋진 습관 만들기
+            </p>
+            <div class="mt-4 flex justify-around p-3 bg-pink-50 rounded-xl shadow-inner text-lg font-bold">
+                <span class="text-gray-700">💎보석 점수: <span id="current-score" class="text-yellow-500 gem-icon">0</span>개</span>
+                <span class="text-gray-700">🏆최고 기록: <span id="high-score" class="text-purple-500">로딩 중...</span>개</span>
+            </div>
+        </header>
+
+        <!-- 퀘스트 화면 -->
+        <div id="quest-screen" class="game-card">
+            
+            <!-- 시나리오 내용 -->
+            <div class="bg-indigo-50 p-6 rounded-2xl border-2 border-indigo-200 shadow-md">
+                <p class="text-sm font-semibold text-indigo-500 mb-2">
+                    <span id="question-count">1</span> / 12번째 미션
+                </p>
+                <p id="scenario-text" class="text-xl md:text-2xl font-bold text-gray-800 leading-relaxed">
+                    AI 윤리 퀘스트를 시작합니다!
+                </p>
+            </div>
+
+            <!-- 선택 버튼 -->
+            <div id="choice-buttons" class="mt-8 grid grid-cols-2 gap-4">
+                <button id="btn-good" data-choice="good" class="choice-button bg-green-500 text-white py-4 rounded-xl font-extrabold text-xl border-b-4 border-green-700">
+                    <span class="text-3xl">👍</span> 좋은 선택!
+                </button>
+                <button id="btn-bad" data-choice="bad" class="choice-button bg-red-500 text-white py-4 rounded-xl font-extrabold text-xl border-b-4 border-red-700">
+                    <span class="text-3xl">👎</span> 나쁜 선택!
+                </button>
+            </div>
+            
+            <!-- 피드백 메시지 (선택 후 표시) -->
+            <div id="feedback-box" class="hidden mt-6 p-4 bg-yellow-100 rounded-xl border-2 border-yellow-400 text-yellow-800 font-medium shadow-inner">
+                <p class="font-bold text-lg mb-1 flex items-center">
+                    <span id="feedback-emoji"></span>
+                    <span id="feedback-title" class="ml-2"></span>
+                </p>
+                <p id="feedback-message"></p>
+            </div>
+            
+            <!-- 다음 버튼 -->
+            <div class="mt-6 text-center">
+                <button id="next-button" class="hidden bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition duration-300 transform hover:scale-105" onclick="nextQuestion()">
+                    다음 미션으로!
+                </button>
+            </div>
+
+        </div>
+
+        <!-- 결과 화면 (처음에는 숨김) -->
+        <div id="results-screen" class="hidden text-center p-8 bg-purple-50 rounded-2xl border-4 border-purple-400 shadow-xl">
+            <h2 class="text-4xl font-extrabold text-purple-700 mb-4 animate-bounce">
+                퀘스트 완료! ✨
+            </h2>
+            
+            <div class="my-6">
+                <p class="text-2xl font-semibold text-gray-700">최종 획득 보석</p>
+                <p id="final-score" class="text-8xl font-black text-yellow-500 gem-icon">12</p>
+                <p id="rank-message" class="text-2xl font-extrabold mt-4 text-pink-600"></p>
+            </div>
+
+            <div id="incorrect-advice" class="text-left mt-8 p-5 bg-white rounded-xl shadow-md border border-gray-100">
+                <h3 class="text-xl font-bold text-red-500 mb-3 border-b-2 border-red-200 pb-1 flex items-center">
+                    <span class="text-2xl mr-2">💡</span> 다음엔 이렇게 해봐요! (놓친 보석)
+                </h3>
+                <ul id="advice-list" class="space-y-3 mt-4">
+                    <!-- 틀린 문제에 대한 조언 목록 -->
+                </ul>
+            </div>
+            
+            <button id="restart-button" class="mt-10 bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition duration-300 transform hover:scale-105" onclick="restartGame()">
+                다시 도전하기! 🌈
+            </button>
+        </div>
+
+    </div>
+
+    <script type="text/javascript">
+        
+        // AI 윤리 퀘스트 시나리오 데이터
+        window.quizData = [
+            // isCorrect: true = Good Choice, false = Bad Choice. Good Choice gives a score point.
+            // Good Choice is always the 'Yes' option in the button.
+            { id: 1, text: "AI에게 '야, 숙제 빨리 해줘'라고 명령했어요.", isGoodChoice: false, feedback: "AI에게도 '부탁해', '고마워' 같은 예쁜 말을 써주기로 약속! AI를 존중하는 마음이 멋진 AI 지킴이의 시작이에요. 💖" },
+            { id: 2, text: "AI 그림이 마음에 안 들어서 '이게 뭐야! 다시 그려!'라고 소리쳤어요.", isGoodChoice: false, feedback: "마음에 안 들어도 화내지 말고, '이렇게 고쳐줄 수 있니?'라고 친절하게 요청해요. 친절한 사용자가 더 멋진 결과물을 얻을 수 있어요! 😊" },
+            { id: 3, text: "AI에게 친구의 단점을 써서 놀리는 글을 만들라고 했어요.", isGoodChoice: false, feedback: "AI는 친구를 괴롭히는 도구가 아니에요! AI를 착한 일, 재미있는 일에만 사용해야 합니다. 🚫" },
+            { id: 4, text: "AI가 만든 답을 그대로 제출하고 내가 다 한 것처럼 말했어요.", isGoodChoice: false, feedback: "AI의 도움을 받았다고 솔직히 말하는 것이 진정한 책임감입니다! 정직한 AI 사용자가 되어요. 🌟" },
+            { id: 5, text: "AI에게 내 이름, 생일, 학교 이름 등 개인 정보를 모두 알려주었어요.", isGoodChoice: false, feedback: "소중한 개인 정보는 아무에게도 알려주면 안 돼요! AI에게도 비밀! 개인 정보 보호는 가장 중요해요. 🔒" },
+            { id: 6, text: "친구 허락 없이 친구 사진을 AI에게 주고 '똑같은 캐릭터'로 만들라고 했어요.", isGoodChoice: false, feedback: "다른 사람의 정보는 반드시 허락을 받고 사용해야 해요. 친구의 마음을 생각하는 멋진 AI 지킴이가 되어주세요. 🤗" },
+            { id: 7, text: "AI가 잘못된 역사 정보를 알려줬는데, 'AI가 말했으니 맞겠지'하고 믿었어요.", isGoodChoice: false, feedback: "AI도 가끔 틀릴 수 있어요. 중요한 정보는 책이나 인터넷 검색 등으로 꼭 다시 확인하는 습관을 가져요. 🧐" },
+            { id: 8, text: "AI에게 어려운 수학 문제 푸는 방법을 물어봤어요.", isGoodChoice: true, feedback: "AI는 학습 도우미! 모르는 것을 물어보고 배우는 것은 아주 좋은 습관이에요. 계속 배우고 성장해요! 👍" },
+            { id: 9, text: "AI가 숙제에 대한 아이디어를 주자, 그 아이디어로 내가 직접 글을 썼어요.", isGoodChoice: true, feedback: "AI는 도우미일 뿐! 아이디어를 얻고 내가 직접 노력하는 모습이 진정한 AI 활용 능력입니다. 멋져요! ✨" },
+            { id: 10, text: "AI가 만든 재미있는 시를 친구들에게 'AI가 만들어줬다'고 말하며 공유했어요.", isGoodChoice: true, feedback: "솔직하게 출처를 밝히고 공유하는 것이 정직한 AI 사용법이에요. 정직한 마음이 최고예요! 🥳" },
+            { id: 11, text: "AI를 사용하면서도 다른 친구들과 공평하게 놀이에 참여했어요.", isGoodChoice: true, feedback: "AI 결과물을 혼자만 독차지하지 않고, 친구들과 함께 나누면 기쁨이 두 배가 돼요! 👯" },
+            { id: 12, text: "AI에게 '나한테만 재미있는 비밀 이야기 만들어줘'라고 말했어요.", isGoodChoice: true, feedback: "AI에게도 나의 비밀 이야기를 하지 않는 것이 안전해요. 나와 AI 사이의 건강한 거리를 지켜요! 🛡️" }
+        ];
+
+        // 게임 데이터 상태 관리 객체 정의 (여기로 이동하여 오류 해결)
+        window.gameState = {
+            currentQuestionIndex: 0,
+            score: 0,
+            isAuthReady: false,
+            highScore: 0,
+            incorrectAnswers: [], 
+            totalQuestions: 0 
+        };
+
+        // --- DOM 요소 연결 ---
+        const questScreen = document.getElementById('quest-screen');
+        const resultsScreen = document.getElementById('results-screen');
+        const scenarioText = document.getElementById('scenario-text');
+        const questionCount = document.getElementById('question-count');
+        const currentScoreSpan = document.getElementById('current-score');
+        const btnGood = document.getElementById('btn-good');
+        const btnBad = document.getElementById('btn-bad');
+        const choiceButtonsDiv = document.getElementById('choice-buttons');
+        const nextButton = document.getElementById('next-button');
+        const feedbackBox = document.getElementById('feedback-box');
+        const feedbackTitle = document.getElementById('feedback-title');
+        const feedbackMessage = document.getElementById('feedback-message');
+        const feedbackEmoji = document.getElementById('feedback-emoji');
+
+        // --- 게임 변수 초기화 ---
+        // 이제 window.gameState가 위에서 정의되었으므로 안전하게 접근 가능
+        window.gameState.totalQuestions = window.quizData.length;
+
+        /**
+         * 게임을 초기 상태로 설정합니다.
+         */
+        function initializeGame() {
+            window.gameState.currentQuestionIndex = 0;
+            window.gameState.score = 0;
+            window.gameState.incorrectAnswers = [];
+            currentScoreSpan.textContent = 0;
+            resultsScreen.classList.add('hidden');
+            questScreen.classList.remove('hidden');
+            renderQuestion();
+        }
+
+        /**
+         * 현재 퀘스트 시나리오를 화면에 보여줍니다.
+         */
+        function renderQuestion() {
+            if (window.gameState.currentQuestionIndex >= window.gameState.totalQuestions) {
+                showResults();
+                return;
+            }
+
+            const currentItem = window.quizData[window.gameState.currentQuestionIndex];
+            
+            // UI 업데이트
+            questionCount.textContent = window.gameState.currentQuestionIndex + 1;
+            scenarioText.textContent = currentItem.text;
+            
+            // 버튼 상태 초기화
+            btnGood.disabled = false;
+            btnBad.disabled = false;
+            btnGood.classList.remove('opacity-50', 'pointer-events-none');
+            btnBad.classList.remove('opacity-50', 'pointer-events-none');
+            nextButton.classList.add('hidden');
+            feedbackBox.classList.add('hidden');
+            
+            // 버튼 이벤트 리스너 재등록 (중복 방지를 위해 기존 이벤트 제거는 생략하고 핸들러 내에서 처리)
+        }
+
+        /**
+         * 사용자의 선택을 처리하고 피드백을 표시합니다.
+         * @param {string} choice 'good' 또는 'bad'
+         */
+        function handleChoice(choice) {
+            // 이미 답변한 경우 무시
+            if (btnGood.disabled || btnBad.disabled) return;
+
+            const currentItem = window.quizData[window.gameState.currentQuestionIndex];
+            const isGoodChoice = choice === 'good';
+            
+            // 정답 판단: 'Good Choice' 버튼을 눌렀고, 그게 정답이거나 'Bad Choice' 버튼을 눌렀고, 그게 오답인 경우
+            const isCorrect = (isGoodChoice && currentItem.isGoodChoice) || (!isGoodChoice && !currentItem.isGoodChoice);
+
+            // 버튼 비활성화 및 스타일 적용
+            btnGood.disabled = true;
+            btnBad.disabled = true;
+            
+            // 정답 처리 및 피드백 메시지 구성
+            if (isCorrect) {
+                window.gameState.score++;
+                currentScoreSpan.textContent = window.gameState.score;
+                feedbackEmoji.textContent = '🥳';
+                feedbackTitle.textContent = '정답! ✨AI 윤리 보석✨ 획득!';
+                feedbackBox.classList.remove('bg-yellow-100', 'border-yellow-400', 'text-yellow-800');
+                feedbackBox.classList.add('bg-green-100', 'border-green-400', 'text-green-800');
+                feedbackMessage.textContent = 'AI와 함께하는 멋진 선택이었어요! 이대로 다음 미션으로 Go!';
+            } else {
+                feedbackEmoji.textContent = '💡';
+                feedbackTitle.textContent = '앗! 잠깐 멈춤! ✋ 바른 길로 안내할게요.';
+                feedbackBox.classList.remove('bg-green-100', 'border-green-400', 'text-green-800');
+                feedbackBox.classList.add('bg-yellow-100', 'border-yellow-400', 'text-yellow-800');
+                feedbackMessage.textContent = currentItem.feedback;
+                
+                // 틀린 답변 기록
+                window.gameState.incorrectAnswers.push(currentItem);
+            }
+            
+            // 선택하지 않은 버튼은 흐리게 표시
+            const wrongButton = isGoodChoice ? btnBad : btnGood;
+            wrongButton.classList.add('opacity-50', 'pointer-events-none');
+
+            // 피드백 표시 및 다음 버튼 활성화
+            feedbackBox.classList.remove('hidden');
+            nextButton.classList.remove('hidden');
+        }
+
+        /**
+         * 다음 질문으로 넘어갑니다.
+         */
+        function nextQuestion() {
+            window.gameState.currentQuestionIndex++;
+            renderQuestion();
+        }
+
+        /**
+         * 게임 결과를 표시합니다.
+         */
+        async function showResults() {
+            questScreen.classList.add('hidden');
+            resultsScreen.classList.remove('hidden');
+            
+            const finalScore = window.gameState.score;
+            document.getElementById('final-score').textContent = finalScore;
+
+            // 랭크 및 메시지 설정
+            let rankMessage = '';
+            let rankEmoji = '';
+            
+            if (finalScore === 12) {
+                rankEmoji = '👑';
+                rankMessage = "AI 윤리 마스터! 모든 보석을 획득했어요! 완벽 그 자체! 👍";
+            } else if (finalScore >= 9) {
+                rankEmoji = '🌟';
+                rankMessage = "AI 윤리 슈퍼 지킴이! 정말 훌륭해요! 다음엔 만점에 도전해봐요. 💖";
+            } else if (finalScore >= 6) {
+                rankEmoji = '🙂';
+                rankMessage = "AI 윤리 우수 학생! 몇 가지만 더 신경 쓰면 훨씬 멋져질 거예요! ✨";
+            } else {
+                rankEmoji = '🌱';
+                rankMessage = "AI 윤리 성장 중! 괜찮아요! 오늘 배운 것을 실천하며 성장할 거예요! 🌈";
+            }
+            
+            document.getElementById('rank-message').innerHTML = `${rankEmoji} ${rankMessage}`;
+
+            // 틀린 문제 조언 목록 업데이트
+            const adviceList = document.getElementById('advice-list');
+            adviceList.innerHTML = '';
+
+            if (window.gameState.incorrectAnswers.length === 0) {
+                adviceList.innerHTML = '<li class="p-3 bg-green-100 rounded-md text-green-700 font-bold text-center">🎉 놓친 보석이 없어요! 당신은 완벽한 AI 지킴이! 🎉</li>';
+            } else {
+                window.gameState.incorrectAnswers.forEach(item => {
+                    const li = document.createElement('li');
+                    li.className = 'p-2 border-l-4 border-red-400 bg-red-100 rounded-md text-red-800 font-medium';
+                    li.innerHTML = `
+                        <strong>[미션 ${item.id}]</strong> ${item.text}
+                        <br><span class="text-sm italic text-red-600">${item.feedback}</span>
+                    `;
+                    adviceList.appendChild(li);
+                });
+            }
+
+            // High Score 저장 시도 (인증이 완료되었을 경우)
+            if (window.gameState.isAuthReady) {
+                await window.saveScore(finalScore);
+            }
+        }
+        
+        /**
+         * 게임을 다시 시작합니다.
+         */
+        function restartGame() {
+            initializeGame();
+            window.scrollTo(0, 0); // 화면 맨 위로 이동
+        }
+
+        // --- 이벤트 리스너 등록 ---
+        btnGood.addEventListener('click', () => handleChoice('good'));
+        btnBad.addEventListener('click', () => handleChoice('bad'));
+
+        // 초기 시작
+        document.addEventListener('DOMContentLoaded', () => {
+            initializeGame();
+        });
+
+    </script>
+</body>
+</html>
